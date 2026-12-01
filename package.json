@@ -1,6 +1,6 @@
 {
   "name": "mcp-gitea",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Standalone secure MCP Gitea server with server-side authentication.",
   "main": "dist/server.js",
   "scripts": {
@@ -19,7 +19,7 @@
     "test:compose": "bash tests/compose-contract.sh",
     "test:unit": "tsx --test --test-concurrency=2 src/*.test.ts",
     "test:audit": "npm audit --audit-level=low --workspaces=false",
-    "test:image": "npm run build && npm run test:image:contract -- mwaeckerlin/mcp-gitea",
+    "test:image": "bash tests/with-image.sh mwaeckerlin/mcp-gitea tests/image-contract.sh",
     "test:image:contract": "bash tests/image-contract.sh",
     "test:lock": "node tests/regression-lock.mjs && bash tests/e2e-ownership.sh",
     "test:e2e": "bash tests/e2e.sh",

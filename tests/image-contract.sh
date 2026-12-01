@@ -36,12 +36,37 @@ _image_exists() {
 }
 
 _no_interpreter() {
-    local image="$1" path="$2" name="$3"
+    local image="$1" path="$2" name="$3" status
     shift 3
-    if docker run --rm --pull=never --entrypoint "${path}" "${image}" "$@" > /dev/null 2>&1; then
-        _fail "${image}_no_${name}" "${path} exists — image is not headless"
-    else
-        _pass "${image}_no_${name}"
+    docker run --rm --pull=never --entrypoint "${path}" "${image}" "$@" > /dev/null 2>&1
+    status=$?
+    # docker reports 127 when the program cannot be found; 126 can mean a file
+    # that exists but is not executable, and 125 a failure of docker itself, so
+    # only 127 shows absence
+    case "${status}" in
+    0) _fail "${image}_no_${name}" "${path} exists — image is not headless" ;;
+    127) _pass "${image}_no_${name}" ;;
+    *) _fail "${image}_no_${name}" "docker run ended with status ${status}, so the absence of ${path} was not shown" ;;
+    esac
+}
+
+# Only a container that this invocation created is used and removed, by the
+# 64-hex id that `docker create` or `docker run -d` prints: a container of the
+# same name that already exists is none of ours. A create or run that fails, or
+# prints no id, fails the case and names nothing for removal.
+CONTAINER_ID=""
+_created_id() {
+    local last="${1##*$'\n'}"
+    [[ "${last}" =~ ^[0-9a-f]{64}$ ]] && CONTAINER_ID="${last}" || CONTAINER_ID=""
+    [[ -n "${CONTAINER_ID}" ]]
+}
+
+# a container that cannot be removed fails the test beside the result of its
+# case, which stays as it is: the container would stay behind
+_remove_container() {
+    local id="$1" test_name="$2" output
+    if ! output=$(docker rm -f "${id}" 2>&1); then
+        _fail "${test_name}_container_removed" "container ${id} could not be removed: ${output}"
     fi
 }
 
@@ -58,12 +83,12 @@ _no_interpreter() {
 _start_refused() {
     local image="$1" name="$2" expected="$3"
     shift 3
-    local container="mcp-gitea-refused-$$-${name}" output status waited source
-    if ! output=$(docker create --name "${container}" --label "claude.machine-run=${PACTA_LOCK_HOLDER_MACHINE:-}" --pull=never --network none -e GITEA_URL="${GITEA_URL}" "$@" "${image}" 2>&1); then
-        docker rm -f "${container}" > /dev/null 2>&1
+    local container output status waited source
+    if ! output=$(docker create --name "mcp-gitea-refused-$$-${name}" --label "claude.machine-run=${PACTA_LOCK_HOLDER_MACHINE:-}" --pull=never --network none -e GITEA_URL="${GITEA_URL}" "$@" "${image}" 2>&1) || ! _created_id "${output}"; then
         _fail "${image}_${name}" "the container could not be created: ${output}"
         return
     fi
+    container="${CONTAINER_ID}"
     if [[ -n "${TOKEN_FILE_CONTENT:-}" ]]; then
         source=$(mktemp)
         printf '%s' "${TOKEN_FILE_CONTENT}" > "${source}"
@@ -72,20 +97,20 @@ _start_refused() {
         status=$?
         rm -f "${source}"
         if [[ ${status} -ne 0 ]]; then
-            docker rm -f "${container}" > /dev/null 2>&1
             _fail "${image}_${name}" "the token file could not be copied into the container: ${output}"
+            _remove_container "${container}" "${image}_${name}"
             return
         fi
     fi
     if ! output=$(docker start "${container}" 2>&1); then
-        docker rm -f "${container}" > /dev/null 2>&1
         _fail "${image}_${name}" "the container could not be started: ${output}"
+        _remove_container "${container}" "${image}_${name}"
         return
     fi
     status=$(timeout -k 5 30 docker wait "${container}" 2>&1)
     waited=$?
     output=$(docker logs "${container}" 2>&1)
-    docker rm -f "${container}" > /dev/null 2>&1
+    _remove_container "${container}" "${image}_${name}"
     if [[ ${waited} -eq 124 || ${waited} -eq 137 ]]; then
         _fail "${image}_${name}" "the server started instead of refusing: still running after 30s"
     elif [[ ${waited} -ne 0 ]]; then
@@ -106,20 +131,27 @@ _start_refused() {
 _healthy() {
     local image="$1" name="$2"
     shift 2
-    local container="mcp-gitea-health-$$-${name}" state=""
-    docker run -d --name "${container}" --label "claude.machine-run=${PACTA_LOCK_HOLDER_MACHINE:-}" --pull=never --network none --health-interval=2s -e GITEA_URL="${GITEA_URL}" "$@" "${image}" > /dev/null
+    local output id state=""
+    if ! output=$(docker run -d --name "mcp-gitea-health-$$-${name}" --label "claude.machine-run=${PACTA_LOCK_HOLDER_MACHINE:-}" --pull=never --network none --health-interval=2s -e GITEA_URL="${GITEA_URL}" "$@" "${image}" 2>&1) || ! _created_id "${output}"; then
+        _fail "${image}_${name}" "the container could not be started: ${output}"
+        return
+    fi
+    id="${CONTAINER_ID}"
     for _ in $(seq 1 30); do
-        state=$(docker inspect --format '{{.State.Health.Status}}' "${container}" 2>/dev/null)
+        state=$(docker inspect --format '{{.State.Health.Status}}' "${id}" 2>/dev/null)
         [[ "${state}" == "healthy" ]] && break
         sleep 1
     done
     if [[ "${state}" == "healthy" ]]; then
         _pass "${image}_${name}"
     else
-        _fail "${image}_${name}" "health «${state}»: $(docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' "${container}" 2>&1 | tail -n 3)"
+        _fail "${image}_${name}" "health «${state}»: $(docker inspect --format '{{range .State.Health.Log}}{{.Output}}{{end}}' "${id}" 2>&1 | tail -n 3)"
     fi
-    docker rm -f "${container}" > /dev/null 2>&1
+    _remove_container "${id}" "${image}_${name}"
 }
+
+# sourced by tests/e2e-ownership.sh, which calls the functions above with a fake docker
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
 echo "==> Image contract"
 

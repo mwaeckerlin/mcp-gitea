@@ -1,3 +1,7 @@
+- 2026-12-01 **1.0.3**
+    - Image contracts use only container IDs returned by their own successful creation and fail when cleanup fails. Docker errors and nonexecutable programs no longer count as interpreter absence.
+    - Image contracts build and check a private checkout tag under a lock, then remove it. Cleanup failures fail a successful check and preserve an earlier failure's status.
+
 - 2026-12-01 **1.0.2**
     - E2E cleanup preserves containers without an owner label, including an unlabelled container listed after this checkout's containers.
     - A failed E2E cleanup stops startup or fails an otherwise successful run. An earlier test failure keeps its exit status.

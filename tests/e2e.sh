@@ -42,21 +42,28 @@ if ! flock -n 9; then
     exit 1
 fi
 
-# no container of the stack carries another owner label; a listing that fails keeps the stack
+# every container of the stack carries this checkout as owner label; a
+# container without the label is no proof, and a listing that fails keeps the stack
 _owned() {
-    local listing
-    if ! listing=$(docker ps -a --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --format '{{.Label "mcp-gitea.e2e-owner"}}'); then
+    local listing id owner
+    if ! listing=$(docker ps -a --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME}" --format '{{.ID}} {{.Label "mcp-gitea.e2e-owner"}}'); then
         echo "the containers of the stack ${COMPOSE_PROJECT_NAME} could not be listed, so the stack stays" >&2
         return 1
     fi
-    if [[ -n "${listing}" ]] && grep -q -v -x "${E2E_OWNER}" <<< "${listing}"; then
-        echo "the stack ${COMPOSE_PROJECT_NAME} holds a container of another owner and stays" >&2
-        return 1
-    fi
+    while read -r id owner; do
+        [[ -z "${id}" ]] && continue
+        if [[ "${owner}" != "${E2E_OWNER}" ]]; then
+            echo "the stack ${COMPOSE_PROJECT_NAME} holds a container of another owner, or of none, and stays" >&2
+            return 1
+        fi
+    done <<< "${listing}"
 }
 _stop() {
     _owned || return 1
-    "${COMPOSE[@]}" down -v --remove-orphans
+    if ! "${COMPOSE[@]}" down -v --remove-orphans; then
+        echo "the stack ${COMPOSE_PROJECT_NAME} could not be removed" >&2
+        return 1
+    fi
     docker image rm "${OWN_IMAGE}" "${COMPOSE_PROJECT_NAME}-test-client" > /dev/null 2>&1 || true
 }
 _start() {
@@ -87,5 +94,9 @@ fi
 if [[ ${RESULT} -ne 0 ]]; then
     "${COMPOSE[@]}" logs --no-color --tail 200
 fi
-_stop
+# a cleanup that fails turns a green run red; a red run keeps its own status
+if ! _stop && [[ ${RESULT} -eq 0 ]]; then
+    echo "FAIL  the stack ${COMPOSE_PROJECT_NAME} could not be removed after the run"
+    RESULT=1
+fi
 exit "${RESULT}"

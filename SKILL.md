@@ -5,17 +5,17 @@ description: Use this skill for secure Gitea MCP usage from sandboxed agents �
 
 # MCP Gitea
 
-Secure MCP bridge for Gitea where credentials are held only on the server side.
+MCP server for Gitea with credentials held on the server.
 
-## Purpose (sandbox perspective)
+## Purpose
 
-This skill exists so sandboxed agents can use Gitea safely **without having a Gitea token**.
+Sandboxed agents use Gitea through this server while its Gitea token stays outside the sandbox.
 
-- The agent/client uses only `MCP_GITEA_URL`.
+- The client reaches the server at `MCP_GITEA_URL` and presents `MCP_AUTH_TOKEN` when the server requires it.
 - Only the MCP server knows and uses the Gitea token, from `GITEA_TOKEN` or from the file `GITEA_TOKEN_FILE` names.
 - The token must never be copied into the sandbox.
 
-## Local installation (deterministic)
+## Local installation
 
 Use these rules when told to install this skill locally.
 
@@ -32,7 +32,7 @@ Installation procedure:
    - `openclaw skills list`
    - `openclaw skills detail mcp-gitea`
 
-## First step (preflight)
+## Preflight
 
 Always run this preflight sequence:
 
@@ -40,19 +40,19 @@ Always run this preflight sequence:
    - `echo "$MCP_GITEA_URL"`
    - Expected: non-empty URL like `http://mcp-gitea:4000`
 2. If empty, stop. You cannot use this skill until `MCP_GITEA_URL` is available.
-3. Check `GET /healthz`.
+3. When `MCP_AUTH_TOKEN` is configured, send it in `Authorization: Bearer <token>` for every MCP request. Check `GET /healthz`.
 4. If `status` is `degraded`, the server has no Gitea token — only public read calls (GET/HEAD) are available.
 5. Call `gitea_rest_list_operations` before any REST family call.
 
 Do not call REST execution tools before preflight succeeds.
 
-## MCP transport preflight (required)
+## HTTP headers
 
 For MCP HTTP requests, the client must send an `Accept` header that allows both:
 - `application/json`
 - `text/event-stream`
 
-## Parameter discovery workflow
+## Parameter discovery
 
 For each REST operation, discover parameters in this order:
 
@@ -65,9 +65,9 @@ For each REST operation, discover parameters in this order:
    - `parameterNames`
 4. Build the `parameters` object for the matching family tool.
 
-## Example: create an issue
+## Issue creation
 
-Step A — discover operation:
+### Discovery
 
 Tool: `gitea_rest_list_operations`
 
@@ -81,7 +81,7 @@ Tool: `gitea_rest_list_operations`
 
 Find operation `issueCreateIssue` and inspect `parameterNames`.
 
-Step B — execute:
+### Creation
 
 Tool: `gitea_issues_rest`
 
@@ -97,7 +97,7 @@ Tool: `gitea_issues_rest`
 }
 ```
 
-Step C — verify:
+### Verification
 
 Tool: `gitea_issues_rest`
 
@@ -113,7 +113,7 @@ Tool: `gitea_issues_rest`
 }
 ```
 
-## More practical examples
+## Recipes
 
 Get authenticated user:
 
@@ -189,7 +189,7 @@ Tool: `gitea_organizations_rest`
 }
 ```
 
-## Tool selection guide
+## Tool selection
 
 | Goal | Tool |
 |---|---|
@@ -202,7 +202,7 @@ Tool: `gitea_organizations_rest`
 | Notifications | `gitea_notifications_rest` |
 | Remaining endpoints | `gitea_rest_misc` |
 
-## Complete tool list
+## Tools
 
 `gitea_rest_list_operations` · `gitea_issues_rest` · `gitea_pull_requests_rest` · `gitea_repositories_rest` · `gitea_users_rest` · `gitea_organizations_rest` · `gitea_notifications_rest` · `gitea_rest_misc`
 

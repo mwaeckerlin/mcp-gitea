@@ -23,11 +23,24 @@ mkdir "${WORK}/bin"
 cat > "${WORK}/bin/docker" << 'FAKE'
 #!/usr/bin/env bash
 echo "$* [project=${COMPOSE_PROJECT_NAME:-}]" >> "${FAKE_DOCKER_LOG}"
+if [[ "$1" == compose && " $* " == *" down "* ]]; then
+    echo down >> "${FAKE_DOCKER_LOG}.downs"
+    [[ "${FAKE_DOWN:-}" == fail ]] && exit 1
+    [[ "${FAKE_DOWN:-}" == fail-after-first && $(wc -l < "${FAKE_DOCKER_LOG}.downs") -gt 1 ]] && exit 1
+fi
+if [[ "$1" == compose && " $* " == *" run "* && "$*" == *test-client* && "${FAKE_CLIENT:-}" == fail ]]; then
+    exit 7
+fi
+if [[ "$1" == compose && " $* " == *" rm "* && "${FAKE_RM:-}" == fail ]]; then
+    exit 1
+fi
 if [[ "$1" == ps ]]; then
     case "${FAKE_PS}" in
         fail) exit 1 ;;
-        own) echo "${FAKE_OWNER}" ;;
-        foreign) echo "ffffffff" ;;
+        own) echo "c0ffee000001 ${FAKE_OWNER}" ;;
+        foreign) echo "c0ffee000001 ffffffff" ;;
+        unlabelled) echo "c0ffee000001 " ;;
+        own_then_unlabelled) printf 'c0ffee000001 %s\nc0ffee000002 \n' "${FAKE_OWNER}" ;;
     esac
 fi
 exit 0
@@ -67,6 +80,9 @@ _kept failed_listing_keeps_the_stack_on_start fail start "could not be listed"
 _kept failed_listing_keeps_the_stack_on_run fail run "could not be listed"
 _kept container_of_another_owner_keeps_the_stack_on_stop foreign stop "another owner"
 _kept container_of_another_owner_keeps_the_stack_on_servers foreign servers "another owner"
+_kept unlabelled_container_keeps_the_stack_on_stop unlabelled stop "of none"
+_kept own_then_unlabelled_container_keeps_the_stack_on_stop own_then_unlabelled stop "of none"
+_kept unlabelled_container_keeps_the_stack_on_run unlabelled run "of none"
 
 _run own stop
 if [[ ${STATUS} -eq 0 && ${CHANGED} -eq 1 ]]; then
@@ -78,6 +94,39 @@ if grep -q "compose -f ${ROOT}/test/docker-compose.yml down .*\[project=mcp-gite
     _pass "stack_and_image_carry_the_checkout"
 else
     _fail "stack_and_image_carry_the_checkout" "$(cat "${FAKE_DOCKER_LOG}")"
+fi
+
+# a down that fails ends the command, and nothing is built or started after it
+for command in stop start run; do
+    : > "${FAKE_DOCKER_LOG}"
+    OUTPUT=$(FAKE_PS=own FAKE_DOWN=fail bash "${ROOT}/tests/e2e.sh" "${command}" 2>&1)
+    STATUS=$?
+    if [[ ${STATUS} -ne 0 && "${OUTPUT}" == *"could not be removed"* ]] && ! grep -q -E '^(compose .* (up|run|build)|image rm)' "${FAKE_DOCKER_LOG}"; then
+        _pass "failed_down_ends_${command}_without_a_start"
+    else
+        _fail "failed_down_ends_${command}_without_a_start" "exit ${STATUS}: ${OUTPUT}; $(cat "${FAKE_DOCKER_LOG}")"
+    fi
+done
+
+# the final cleanup of a whole run: a removal that fails turns a green run red,
+# and a red run keeps its own status
+_final() {
+    : > "${FAKE_DOCKER_LOG}"
+    rm -f "${FAKE_DOCKER_LOG}.downs"
+    OUTPUT=$(FAKE_PS=own FAKE_DOWN=fail-after-first FAKE_CLIENT="$1" bash "${ROOT}/tests/e2e.sh" run 2>&1)
+    STATUS=$?
+}
+_final pass
+if [[ ${STATUS} -ne 0 && "${OUTPUT}" == *"could not be removed after the run"* ]]; then
+    _pass "failed_final_cleanup_turns_a_green_run_red"
+else
+    _fail "failed_final_cleanup_turns_a_green_run_red" "exit ${STATUS}: ${OUTPUT}"
+fi
+_final fail
+if [[ ${STATUS} -eq 7 ]]; then
+    _pass "red_run_keeps_its_status_after_a_failed_final_cleanup"
+else
+    _fail "red_run_keeps_its_status_after_a_failed_final_cleanup" "exit ${STATUS}: ${OUTPUT}"
 fi
 
 # the lock of the checkout is held: no command touches a stack

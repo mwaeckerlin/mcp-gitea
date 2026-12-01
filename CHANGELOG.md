@@ -1,4 +1,8 @@
-# Changelog
+- 2026-12-01 **1.0.2**
+    - E2E cleanup preserves containers without an owner label, including an unlabelled container listed after this checkout's containers.
+    - A failed E2E cleanup stops startup or fails an otherwise successful run. An earlier test failure keeps its exit status.
+    - The guide separates agent usage, administration and development and documents the required authentication header, token-file handling and local health status.
+    - Runner comments describe the lock shared by the runner and its direct npm child. A new push cancels the earlier pipeline for the same branch.
 
 - 2026-12-01 **1.0.1**
     - `GITEA_TOKEN_FILE` reads the Gitea token from a file, such as a Docker secret, so the token no longer has to be part of the environment of the container; a missing, unreadable or empty file, a line break or another control character inside the token, or a token in both `GITEA_TOKEN` and `GITEA_TOKEN_FILE` prevents the server from starting, with a message that names what to correct and never the token
@@ -10,7 +14,7 @@
     - Every `.env` file stays out of the build context of the image
     - The dependencies carry the fixes for the findings of `npm audit` that were at least two weeks old, among them `@modelcontextprotocol/sdk` 1.32.1, `tsx` 4.23.15, `body-parser` 2.4.0, `hono` 4.13.18 and `@hono/node-server` 2.1.8; `npm test` runs `npm audit`
     - The health check of the image asks the host and port the server listens on, also another port or an IPv6 address, where it asked port 4000 of the IPv4 loopback address
-    - One test run of a checkout at a time holds its lock for its whole life, also while it is paused and until the last of its test processes has ended, and each end-to-end stack belongs to its checkout, under a project name and server image of its own, and is removed only when all its containers carry that checkout
+    - A second test run of a checkout is refused while the runner or its direct npm child is still running, including after the runner was paused or stopped. Each end-to-end stack has its checkout's project name and server image and is removed only when all its containers carry that checkout's owner label
     - `npm test` runs every test group although an earlier one failed, resumes an interrupted run, runs a range with `--from` and `--to`, runs again only the groups that have not passed on the current files, and builds the server image of the end-to-end stack once
     - The tests, the architecture document and its diagrams stay out of the build context of the image
     - A 401 or 403 from Gitea carries Gitea's own message after the status, so the error names the cause, such as `required=[write:user]` for a scope the token lacks

@@ -55,7 +55,7 @@ stopped --> [*]
 
 | # | Goal | Measured by |
 | --- | --- | --- |
-| 1 | The agent never holds the token of the [self-hosted code hosting service](#self-hosted-code-hosting-service) | the client of the end-to-end stack has no token and no route to the service (F1) |
+| 1 | The agent never holds the token of the [self-hosted code hosting service](#self-hosted-code-hosting-service) | the end-to-end client has no token of the server's user and no route to the service (F1) |
 | 2 | Only operations of the chosen family run | a family tool refuses an `operationId` of another family (F2) |
 | 3 | No token appears in an answer | a token in an error message is redacted (F5) |
 | 4 | The tests measure the real service | the end-to-end stack runs the service itself, on internal networks |
@@ -169,7 +169,7 @@ client --> api
 
 ### 6.1 Start
 
-The server reads `GITEA_URL`, then the token: from `GITEA_TOKEN`, or from the file `GITEA_TOKEN_FILE` names, after removing the line breaks at its end. Both variables set, a file that is missing, unreadable or empty, a line break or another control character inside the token, or no `GITEA_URL`, end the process with status 1 and a message that names the variable and the path; neither variable set starts the server in the degraded mode.
+The server reads and validates the Gitea token and the MCP authentication token, then `GITEA_URL` and the listen address. It reads the Gitea token from `GITEA_TOKEN` or the file that `GITEA_TOKEN_FILE` names and removes surrounding whitespace. Both variables set, a file that is missing, unreadable or empty, a line break or another control character inside the token, or no `GITEA_URL`, end the process with status 1 and a message that names the variable and the path; neither variable set starts the server in the degraded mode.
 
 ### 6.2 A Family Tool Call
 
@@ -222,10 +222,10 @@ The [shared workflow](#shared-workflow) builds the image on every push to `maste
 
 ### 8.1 Security
 
-- The token of the [self-hosted code hosting service](#self-hosted-code-hosting-service) is configured on the server only; the client configuration knows only `MCP_GITEA_URL`.
+- The token of the [self-hosted code hosting service](#self-hosted-code-hosting-service) is configured on the server only; the client configuration contains `MCP_GITEA_URL` and, where required, `MCP_AUTH_TOKEN`.
 - A token in `GITEA_TOKEN` shows in `docker inspect` and in the environment of every process of the container; `GITEA_TOKEN_FILE` reads it from a file instead, typically a Docker secret under `/run/secrets`. With both set the server refuses to start, and a missing, unreadable or empty file, or a line break or another control character inside the token, prevents the server from starting as well, so a broken secret never leaves the server running without its token, and Node never quotes the token in a refused header.
 - A path value with a `.` or `..` segment would resolve the URL out of the path of the operation, `/repos/../admin/hooks` to the system webhooks, `sudo` would let an administrator's token act as any user, and `token` or `access_token` in the query would authenticate the call with another token; the server refuses all of them before any request, and its token belongs to an ordinary user.
-- `MCP_AUTH_TOKEN` comes from the environment or, through `MCP_AUTH_TOKEN_FILE`, from a Docker secret; the server compares the SHA-256 digests of the presented and the configured token in constant time. Without `MCP_AUTH_TOKEN` the server accepts every MCP request. The sample stack publishes its port on every address of the host unless `BIND_ADDRESS` names one, so a stack without a token sets `BIND_ADDRESS=127.0.0.1` to keep the server on the local machine.
+- `MCP_AUTH_TOKEN` comes from the environment or, through `MCP_AUTH_TOKEN_FILE`, from a Docker secret; the server compares the SHA-256 digests of the presented and the configured token in constant time. If neither `MCP_AUTH_TOKEN` nor `MCP_AUTH_TOKEN_FILE` is set, the server accepts every MCP request. The sample stack publishes its port on every address of the host unless `BIND_ADDRESS` names one, so a stack without a token sets `BIND_ADDRESS=127.0.0.1` to keep the server on the local machine.
 - An `http://` address in `GITEA_URL` sends the token unencrypted and belongs on a closed network only.
 
 ### 8.2 Agent Instructions
@@ -265,7 +265,7 @@ The [shared workflow](#shared-workflow) builds the image on every push to `maste
 | Risk | Effect | What reduces it |
 | --- | --- | --- |
 | The token allows more than the agent needs | the agent can act with all of it | a token with the scopes the agent needs only |
-| The MCP endpoint is open while `MCP_AUTH_TOKEN` is empty | every client that reaches the port can use the token | `MCP_AUTH_TOKEN`, a Docker network that only the sandbox shares, or `BIND_ADDRESS=127.0.0.1` |
+| Neither MCP authentication variable is configured | every client that reaches the port can use the token | `MCP_AUTH_TOKEN`, a Docker network that only the sandbox shares, or `BIND_ADDRESS=127.0.0.1` |
 
 ### 11.2 Technical Debt
 

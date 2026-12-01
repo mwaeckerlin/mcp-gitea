@@ -71,15 +71,15 @@ function save(state) {
   renameSync(temporary, JOURNAL);
 }
 
-// the descriptor of the locked file; every test process inherits it, so the lock lasts as long as any of them lives
+// the runner and each direct npm child hold the locked file open for their lifetime
 let lockFd;
 
 /**
  * One run at a time: this process opens the lock file and `flock` (util-linux)
  * takes an exclusive lock on that open file. The lock belongs to the open file,
- * which the main process and every test process hold, so the kernel keeps it
- * until the last of them ends, also after the main process died, and no age or
- * process number decides who owns it.
+ * which the main process and its direct npm child hold. The kernel keeps it
+ * until both close it, including after the main process died while npm still
+ * waits for its test group. No age or stored process number decides admission.
  */
 function takeLock() {
   mkdirSync(dirname(LOCK), { recursive: true });

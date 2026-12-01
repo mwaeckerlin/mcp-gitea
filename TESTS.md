@@ -2,7 +2,7 @@
 
 Register of all tests, sorted by the [FEATURES.md](FEATURES.md) number each test covers. `npm test` runs everything, locally and in the pipeline, and no test reaches a Gitea outside its own test stack. The guard `tests/docs-contract.sh` fails when a feature has no test entry here or a test carries a skip marker.
 
-## Regression Run
+## Regression run
 
 `npm test` runs `tests/regression.mjs`, which starts the groups below in this order, each as its own npm script; a failed group does not stop the groups after it. No group requires the success of another, because each builds what it uses itself; a second build of the same image within a run finds every layer in the cache.
 
@@ -16,7 +16,9 @@ Register of all tests, sorted by the [FEATURES.md](FEATURES.md) number each test
 | 6 | `image` | `npm run test:image` | none | the image built by `npm run build`, containers without a network, removed by each check |
 | 7 | `e2e` | `npm run test:e2e` | none | a fresh stack of `test/docker-compose.yml` under the project `mcp-gitea-e2e-<hash of the checkout path>`, removed with its volumes before and after |
 
-One run of a checkout at a time: the run takes an exclusive `flock` on the open file `build/regression.json.lock`, and every test process it starts inherits that open file, so a second run is refused, a paused run keeps the lock, and the kernel frees it once the run and the last of its test processes have ended, also after the run itself was killed; no age and no process id decide. The journal `build/regression.json` (or the file `REGRESSION_JOURNAL` names) records the running group before it starts and its result, with the identity of the files it ran on, as soon as it ends. After a crash or an interruption, `npm test` resumes with the interrupted group and keeps every group that passed. A run first takes the groups that never passed or failed last, then the catch-up: the groups that passed on other files than the current ones. A group that passed on the current files does not run again, and `APPROVED` stands once every group has passed on the current files.
+The runner takes an exclusive `flock` on the open file `build/regression.json.lock` and passes it to each direct npm child as descriptor 3. A second run is refused while the runner or that npm process holds the file open, including while the runner is paused or after it was killed. The kernel releases the lock when these descriptors close; neither file age nor a stored process ID decides admission.
+
+The journal `build/regression.json` (or the file `REGRESSION_JOURNAL` names) records the running group before it starts and its result, with the identity of the files it ran on, as soon as it ends. After a crash or an interruption, `npm test` resumes with the interrupted group and keeps every group that passed. A run first takes the groups that never passed or failed last, then the catch-up: the groups that passed on other files than the current ones. A group that passed on the current files does not run again, and `APPROVED` stands once every group has passed on the current files.
 
 - `npm run test:list` lists the groups with position, ID and prerequisites.
 - `npm test -- --from <ID or position> --to <ID or position>` runs an inclusive range, such as `npm test -- --from unit --to image`; its results count for the approval as those of a complete run do.
@@ -26,7 +28,7 @@ One run of a checkout at a time: the run takes an exclusive `flock` on the open 
 
 The double check of a feature or a fix switches one line of it off: its tests then fail, with exactly the names listed for it, they pass with the line on, fail again with it off, and pass again on the final files. With every line on, the code is the same for every feature, so one run of each group with everything on judges all of them, and the run on the final files is the second run with each feature on. The image with one feature off is built once and serves both runs with that feature off; Gitea starts once for all of them.
 
-## End-to-end against Gitea
+## Gitea integration
 
 `npm run test:e2e` starts `gitea/gitea:latest-rootless` with the `ROOT_URL` `http://gitea:3000/gitea/`, creates the user `agents` and an access token with the scopes of the deployment, `write:repository`, `write:issue`, `read:organization` and `read:user`, in it with the Gitea command line, creates the user `owner` with the private repository `owner/private-e2e` through the Gitea API and adds `agents` to it as a collaborator with write permission, creates a token of `owner` that the test client alone gets, prints the HTTP status Gitea answers to that token in the query, and starts three servers built from this repository with `GITEA_URL` `http://gitea:3000`: one reads the token through `GITEA_TOKEN_FILE` from `/run/secrets/gitea_agents_token`, a file that ends with the line break the Gitea command prints; one runs without a token; one runs without a token and with `MCP_AUTH_TOKEN`. `test/e2e.mjs` runs in a separate container, which carries the `package.json` of the same build. Both networks are internal, so no container reaches the internet; the stack is removed with its volumes before the start and at the end.
 
@@ -84,10 +86,12 @@ The double check of a feature or a fix switches one line of it off: its tests th
 
 ## Test runner
 
+- `tests/e2e-ownership.sh` › failed_down_ends_…_without_a_start, failed_final_cleanup_turns_a_green_run_red and red_run_keeps_its_status_after_a_failed_final_cleanup — failed cleanup prevents startup or fails a successful run; an earlier client failure retains its exit status.
+
 `npm run test:lock` checks the runners of the suite themselves; they belong to no feature.
 
 - `tests/regression-lock.mjs` › one_of_five_simultaneous_invocations_runs, paused_holder_keeps_its_lock, paused_holder_finishes_after_it_continues, lock_free_after_a_normal_end, lock_stays_while_a_descendant_of_a_killed_run_runs, lock_free_after_the_descendant_of_a_killed_run_ended, leftover_lock_file_does_not_hold_the_lock: the real `tests/regression.mjs` with stand-in groups; of five runs started at once one runs and four are refused, a run stopped with `SIGSTOP` keeps the lock and finishes after `SIGCONT`, the lock is free after a normal end, a run killed while its test process works keeps the lock until that process has ended, and the lock file that stays holds no lock.
-- `tests/e2e-ownership.sh` › failed_listing_keeps_the_stack_on_stop, …_on_start, …_on_run, container_of_another_owner_keeps_the_stack_on_stop, …_on_servers, own_containers_are_removed, stack_and_image_carry_the_checkout, and for run, start, servers, client and stop …_changes_nothing_while_the_lock_is_held: the real `tests/e2e.sh` with a fake `docker` first in `PATH`; a failed listing or a container of another owner keeps the stack, the own stack is removed under the project and image of the checkout, and no command changes a stack while the lock of the checkout is held.
+- `tests/e2e-ownership.sh` › failed_listing_keeps_the_stack_on_stop, …_on_start, …_on_run, container_of_another_owner_keeps_the_stack_on_stop, …_on_servers, own_containers_are_removed, stack_and_image_carry_the_checkout, and the missing-label and held-lock cases: the real runner uses a fake Docker command that records calls and starts no stack. A failed listing, foreign owner or missing owner label preserves the stack, including a mixed listing. An owned stack is removed under this checkout's project and image names; a held checkout lock prevents mutations.
 
 ## Workflow contract
 

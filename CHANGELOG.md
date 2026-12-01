@@ -1,3 +1,6 @@
+- 2026-12-01 **1.0.4**
+    - `cross-spawn` 7.1.2 replaces 7.0.6, which carries the critical advisory GHSA-ghv9-86vm-4v8m (command injection on Windows when spawning batch files); `npm audit` reports no vulnerability.
+
 - 2026-12-01 **1.0.3**
     - Image contracts use only container IDs returned by their own successful creation and fail when cleanup fails. Docker errors and nonexecutable programs no longer count as interpreter absence.
     - Image contracts build and check a private checkout tag under a lock, then remove it. Cleanup failures fail a successful check and preserve an earlier failure's status.

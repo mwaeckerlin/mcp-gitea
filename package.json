@@ -1,6 +1,6 @@
 {
   "name": "mcp-gitea",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Standalone secure MCP Gitea server with server-side authentication.",
   "main": "dist/server.js",
   "scripts": {

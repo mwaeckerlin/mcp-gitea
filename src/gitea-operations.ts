@@ -93,7 +93,7 @@ const OPERATIONS: GiteaRestOperation[] = [
   op("repoUpdateTopics", "PUT", "/repos/{owner}/{repo}/topics", ["repository"], ["owner", "repo"]),
   op("repoGetGitRefs", "GET", "/repos/{owner}/{repo}/git/refs", ["repository"], ["owner", "repo"]),
   op("repoGetGitRefByType", "GET", "/repos/{owner}/{repo}/git/refs/{ref}", ["repository"], ["owner", "repo", "ref"]),
-  op("repoGetRawFile", "GET", "/repos/{owner}/{repo}/raw/{filepath}", ["repository"], ["owner", "repo", "filepath", "ref", "token"]),
+  op("repoGetRawFile", "GET", "/repos/{owner}/{repo}/raw/{filepath}", ["repository"], ["owner", "repo", "filepath", "ref"]),
   op("repoGetArchive", "GET", "/repos/{owner}/{repo}/archive/{archive}", ["repository"], ["owner", "repo", "archive"]),
   op("repoListGitHooks", "GET", "/repos/{owner}/{repo}/hooks/git", ["repository"], ["owner", "repo"]),
   op("repoGetGitHook", "GET", "/repos/{owner}/{repo}/hooks/git/{id}", ["repository"], ["owner", "repo", "id"]),

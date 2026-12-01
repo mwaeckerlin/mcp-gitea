@@ -1,12 +1,32 @@
 {
   "name": "mcp-gitea",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Standalone secure MCP Gitea server with server-side authentication.",
   "main": "dist/server.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "test": "tsx --test src/commands.test.ts src/disabled-tools.test.ts src/gitea-api-client.test.ts src/gitea-operations.test.ts src/server.test.ts src/tool-families.test.ts src/tools.test.ts src/validation.test.ts",
-    "dev": "tsx src/server.ts"
+    "build": "docker compose build",
+    "build:ts": "tsc -p tsconfig.json",
+    "build:doc": "plantuml -tsvg ARCHITECTURE.md",
+    "start": "docker compose up --build --force-recreate --remove-orphans",
+    "start:daemon": "docker compose up -d --build --force-recreate --remove-orphans",
+    "start:dev": "docker compose up --build --force-recreate --remove-orphans",
+    "stop": "docker compose down",
+    "deploy": "docker compose push",
+    "dev": "tsx src/server.ts",
+    "test": "node tests/regression.mjs",
+    "test:list": "node tests/regression.mjs --list",
+    "test:docs": "bash tests/docs-contract.sh",
+    "test:compose": "bash tests/compose-contract.sh",
+    "test:unit": "tsx --test --test-concurrency=2 src/*.test.ts",
+    "test:audit": "npm audit --audit-level=low --workspaces=false",
+    "test:image": "npm run build && npm run test:image:contract -- mwaeckerlin/mcp-gitea",
+    "test:image:contract": "bash tests/image-contract.sh",
+    "test:lock": "node tests/regression-lock.mjs && bash tests/e2e-ownership.sh",
+    "test:e2e": "bash tests/e2e.sh",
+    "test:e2e:start": "bash tests/e2e.sh start",
+    "test:e2e:servers": "bash tests/e2e.sh servers",
+    "test:e2e:client": "bash tests/e2e.sh client",
+    "test:e2e:stop": "bash tests/e2e.sh stop"
   },
   "repository": {
     "type": "git",
@@ -30,7 +50,7 @@
   },
   "devDependencies": {
     "@types/node": "^25.6.0",
-    "tsx": "^4.21.0",
+    "tsx": "^4.23.15",
     "typescript": "^6.0.3"
   }
 }

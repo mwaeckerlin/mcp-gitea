@@ -1,3 +1,5 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { pathToFileURL } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -10,9 +12,29 @@ import { isHttpToolName, loadGatewayConfig, validateHttpToolArguments } from "./
 import { isReadonlyRpcToolName, runReadonlyRpcToolWithArguments } from "./readonly-rpc-tools.js";
 
 const MISSING_GITEA_TOKEN_MESSAGE =
-  "Gitea token is not configured. Only read-only operations (GET/HEAD) are available. Set GITEA_TOKEN on the server to enable full functionality.";
+  "Gitea token is not configured. Only read-only operations (GET/HEAD) are available. Set GITEA_TOKEN or GITEA_TOKEN_FILE on the server to enable full functionality.";
 
 type ApiClient = Pick<GiteaApiClient, "callRestByOperationId">;
+
+/** The version of package.json, which the server reports to every MCP client. */
+export const SERVER_VERSION = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
+
+/**
+ * Compares a presented token with the configured one in constant time: a
+ * comparison that stops at the first differing character tells an attacker
+ * through the response time how much of a guess is right. The digests have
+ * one length, so the time tells nothing about the length of the token either.
+ */
+export function sameToken(provided: string | undefined, expected: string): boolean {
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return provided !== undefined && timingSafeEqual(digest(provided), digest(expected));
+}
+
+/** The token of an `Authorization: Bearer <token>` header; the scheme in any case. */
+export function bearerToken(header: string | undefined): string | undefined {
+  const match = header?.match(/^bearer (.*)$/i);
+  return match ? match[1] : undefined;
+}
 
 function respondJson(response: ServerResponse, statusCode: number, body: Record<string, unknown>): void {
   response.writeHead(statusCode, { "Content-Type": "application/json" });
@@ -76,7 +98,7 @@ function createMcpServer(apiClient: ApiClient, disabledTools: ReadonlySet<string
   const server = new Server(
     {
       name: "mcp-gitea",
-      version: "1.0.0"
+      version: SERVER_VERSION
     },
     {
       capabilities: {
@@ -122,7 +144,8 @@ async function handleMcpHttpRequest(
   response: ServerResponse,
   apiClient: ApiClient,
   disabledTools: ReadonlySet<string>,
-  giteaTokenConfigured: boolean
+  giteaTokenConfigured: boolean,
+  mcpAuthToken: string | undefined
 ): Promise<void> {
   const requestUrl = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
 
@@ -138,6 +161,16 @@ async function handleMcpHttpRequest(
       });
     }
     return;
+  }
+
+  if (mcpAuthToken !== undefined) {
+    const queryToken = requestUrl.searchParams.get("token") ?? undefined;
+    const providedToken = bearerToken(request.headers["authorization"]) ?? queryToken;
+
+    if (!sameToken(providedToken, mcpAuthToken)) {
+      respondJson(response, 401, { error: "unauthorized", message: "Valid MCP_AUTH_TOKEN required" });
+      return;
+    }
   }
 
   if (requestUrl.pathname !== "/") {
@@ -169,8 +202,12 @@ export async function main(): Promise<void> {
     console.warn(`Warning: ${MISSING_GITEA_TOKEN_MESSAGE}`);
   }
 
+  if (config.mcpAuthToken) {
+    console.error("MCP authentication enabled via MCP_AUTH_TOKEN");
+  }
+
   const httpServer = createServer((request, response) => {
-    void handleMcpHttpRequest(request, response, apiClient, disabledTools, giteaTokenConfigured).catch((error: unknown) => {
+    void handleMcpHttpRequest(request, response, apiClient, disabledTools, giteaTokenConfigured, config.mcpAuthToken).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`HTTP request handling failed: ${message}`);
 

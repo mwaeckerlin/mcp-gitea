@@ -1,0 +1,15 @@
+# build context of the test client (test/Dockerfile, context ..): the same as
+# the .dockerignore of the repository, with the end-to-end script let through
+node_modules
+dist
+build
+.git
+.github
+*.log
+npm-debug.log*
+.DS_Store
+.env*
+**/.env*
+tests/
+test/*
+!test/e2e.mjs

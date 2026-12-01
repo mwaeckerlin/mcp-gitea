@@ -47,6 +47,28 @@ test("loadServerConfigFromEnv: throws when GITEA_URL is empty", () => {
   assert.throws(() => loadServerConfigFromEnv({ GITEA_TOKEN: "tok", GITEA_URL: "" }), /GITEA_URL/);
 });
 
+// the value can carry credentials, so no message repeats any part of it
+test("loadServerConfigFromEnv: a GITEA_URL that does not parse, or carries credentials, a query or a fragment, is refused without its value", () => {
+  for (const value of [
+    "http://userinfo:secret-token@[bad/path?key=query-secret",
+    "https://userinfo:secret-token@internal-host/?key=query-secret",
+    "https://internal-host/?key=query-secret",
+    "https://internal-host/#fragment-secret",
+    "ftp://internal-host/secret-path",
+    "internal-host/secret-path"
+  ]) {
+    assert.throws(
+      () => loadServerConfigFromEnv({ GITEA_URL: value }),
+      (error: Error) => /^GITEA_URL must be an http or https address/.test(error.message) && !/secret|userinfo|bad|internal-host|key=/.test(error.message),
+      value
+    );
+  }
+});
+
+test("loadServerConfigFromEnv: GITEA_URL with a sub path and a trailing slash is taken", () => {
+  assert.equal(loadServerConfigFromEnv({ GITEA_URL: "https://example.com/gitea/" }).giteaUrl, "https://example.com/gitea/");
+});
+
 test("loadServerConfigFromEnv: throws when MCP_GITEA_PORT is non-numeric", () => {
   assert.throws(() => loadServerConfigFromEnv({ GITEA_TOKEN: "tok", GITEA_URL: "https://gitea.example.com", MCP_GITEA_PORT: "xyz" }), /MCP_GITEA_PORT/);
 });

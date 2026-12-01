@@ -15,6 +15,7 @@ export class GiteaApiClient {
   private readonly token?: string;
 
   constructor(giteaUrl: string, token?: string) {
+    registerSecret(token);
     this.baseUrl = giteaUrl.replace(/\/+$/, "") + "/api/v1";
     this.token = token;
   }
@@ -110,7 +111,14 @@ export function normalizeGiteaError(status: number | undefined, data: unknown): 
   const message = redactSecrets(rawMessage);
 
   if (status === 401 || status === 403) {
-    return new McpError(ErrorCode.InternalError, `Gitea authentication or permission error (${status})`);
+    // Gitea's own sentence names the cause, such as the scope a token lacks:
+    // «token does not have at least one of required scope(s), required=[write:user]»
+    const stated =
+      data instanceof Error ||
+      (typeof data === "string" && data.trim().length > 0) ||
+      (data !== null && typeof data === "object" && typeof (data as Record<string, unknown>).message === "string");
+    const detail = stated ? `: ${message}` : "";
+    return new McpError(ErrorCode.InternalError, `Gitea authentication or permission error (${status})${detail}`);
   }
 
   if (status === 404) {
@@ -124,8 +132,20 @@ export function normalizeGiteaError(status: number | undefined, data: unknown): 
   return new McpError(ErrorCode.InternalError, `Gitea API request failed: ${message}`);
 }
 
+const CONFIGURED_SECRETS = new Set<string>();
+
+/** Makes redactSecrets replace this value and its URL-encoded form wherever they stand. */
+export function registerSecret(secret: string | undefined): void {
+  if (secret !== undefined && secret.length > 0) {
+    CONFIGURED_SECRETS.add(secret);
+    CONFIGURED_SECRETS.add(encodeURIComponent(secret));
+  }
+}
+
 export function redactSecrets(value: string): string {
-  return value.replace(/\b(token\s+)[A-Za-z0-9_\-]{8,}/gi, "$1[redacted]");
+  let result = value;
+  for (const secret of CONFIGURED_SECRETS) result = result.split(secret).join("[redacted]");
+  return result.replace(/\b(token\s+)[A-Za-z0-9_\-]{8,}/gi, "$1[redacted]");
 }
 
 export const __testing = { normalizeGiteaError, redactSecrets };

@@ -1,0 +1,170 @@
+# End-to-end stack against a real Gitea: gitea-setup creates the user `agents`
+# and an access token with the scopes of the deployment and writes the token
+# into the volume gitea-token, and it creates the private repository
+# owner/private-e2e with agents as collaborator; mcp-gitea-token-file reads the
+# token from there at
+# /run/secrets/gitea_agents_token through
+# GITEA_TOKEN_FILE, the path where a Docker secret lies; mcp-gitea-no-token
+# runs without any token. Both networks are internal, so no container of this
+# stack reaches the internet.
+# Run with: npm run test:e2e, through tests/e2e.sh, which names the compose
+# project, the server image and the owner label of the stack
+
+# the machine queue attributes the containers to the run that started them, and
+# tests/e2e.sh removes only a stack whose containers carry its owner
+x-labels: &labels
+  claude.machine-run: ${PACTA_LOCK_HOLDER_MACHINE:-}
+  mcp-gitea.e2e-owner: ${E2E_OWNER:?run the stack through tests/e2e.sh}
+
+services:
+  gitea:
+    labels: *labels
+    image: gitea/gitea:latest-rootless
+    user: "1000:1000"
+    networks:
+      - mcp-gitea-upstream
+    environment:
+      # the configuration lies in the data volume, so gitea-setup reads the same
+      # one and /etc/gitea stays free for the token
+      GITEA_APP_INI: /var/lib/gitea/custom/conf/app.ini
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__database__DB_TYPE: sqlite3
+      # a sub path as behind a proxy that removes the prefix: Gitea builds its
+      # links with /gitea, and mcp-gitea calls it directly without the prefix
+      GITEA__server__ROOT_URL: http://gitea:3000/gitea/
+      GITEA__server__DISABLE_SSH: "true"
+      GITEA__server__START_SSH_SERVER: "false"
+      GITEA__service__DISABLE_REGISTRATION: "true"
+    volumes:
+      - gitea-data:/var/lib/gitea
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/api/healthz"]
+      interval: 2s
+      timeout: 5s
+      retries: 90
+
+  # as in the deployment, the repository belongs to another user and agents
+  # works in it as a collaborator: the owner creates the private repository
+  # private-e2e through the API with its password and adds agents with write
+  # permission; the token of agents carries the scopes of the deployment, which
+  # hold no write:user and so cannot create a repository of agents' own
+  gitea-setup:
+    labels: *labels
+    image: gitea/gitea:latest-rootless
+    user: "1000:1000"
+    networks:
+      - mcp-gitea-upstream
+    environment:
+      GITEA_APP_INI: /var/lib/gitea/custom/conf/app.ini
+    # the volume gitea-token takes over the owner of /etc/gitea in the image,
+    # the user 1000, so this container can write the token there
+    volumes:
+      - gitea-data:/var/lib/gitea
+      - gitea-token:/etc/gitea
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        gitea admin user create --username owner --password e2e-owner-password-for-the-test-stack-only --email owner@example.com --must-change-password=false
+        gitea admin user create --username agents --password e2e-password-for-the-test-stack-only --email agents@example.com --must-change-password=false
+        gitea admin user generate-access-token --username agents --token-name mcp-gitea --scopes write:repository,write:issue,read:organization,read:user --raw > /etc/gitea/gitea_agents_token
+        chmod 444 /etc/gitea/gitea_agents_token
+        curl -fsS -o /dev/null -u owner:e2e-owner-password-for-the-test-stack-only -H "Content-Type: application/json" -X POST -d '{"name":"private-e2e","private":true}' http://gitea:3000/api/v1/user/repos
+        curl -fsS -o /dev/null -u owner:e2e-owner-password-for-the-test-stack-only -H "Content-Type: application/json" -X PUT -d '{"permission":"write"}' http://gitea:3000/api/v1/repos/owner/private-e2e/collaborators/agents
+        mkdir -p /etc/gitea/owner
+        gitea admin user generate-access-token --username owner --token-name e2e-owner --scopes read:user --raw > /etc/gitea/owner/gitea_owner_token
+        chmod 444 /etc/gitea/owner/gitea_owner_token
+        echo "Gitea answers a token in the query (DISABLE_QUERY_AUTH_TOKEN at its default) with HTTP $$(curl -s -o /dev/null -w '%{http_code}' "http://gitea:3000/api/v1/user?access_token=$$(cat /etc/gitea/owner/gitea_owner_token)")"
+    depends_on:
+      gitea:
+        condition: service_healthy
+
+  # only this server builds the image, all three run it; MCP_GITEA_IMAGE names
+  # another tag of it for all three, which npm run test:e2e:servers starts
+  # without building
+  mcp-gitea-token-file:
+    labels: *labels
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: ${E2E_SERVER_IMAGE:?run the stack through tests/e2e.sh}
+    pull_policy: never
+    networks:
+      - mcp-gitea-test-client
+      - mcp-gitea-upstream
+    volumes:
+      - gitea-token:/run/secrets:ro
+    environment:
+      GITEA_URL: http://gitea:3000
+      GITEA_TOKEN_FILE: /run/secrets/gitea_agents_token
+    depends_on:
+      gitea-setup:
+        condition: service_completed_successfully
+
+  mcp-gitea-no-token:
+    labels: *labels
+    image: ${E2E_SERVER_IMAGE:?run the stack through tests/e2e.sh}
+    pull_policy: never
+    networks:
+      - mcp-gitea-test-client
+      - mcp-gitea-upstream
+    environment:
+      GITEA_URL: http://gitea:3000
+    depends_on:
+      gitea-setup:
+        condition: service_completed_successfully
+
+  # MCP_AUTH_TOKEN guards the MCP endpoint; this server holds no Gitea token
+  mcp-gitea-auth:
+    labels: *labels
+    image: ${E2E_SERVER_IMAGE:?run the stack through tests/e2e.sh}
+    pull_policy: never
+    networks:
+      - mcp-gitea-test-client
+      - mcp-gitea-upstream
+    environment:
+      GITEA_URL: http://gitea:3000
+      MCP_AUTH_TOKEN: e2e-auth-token-for-the-test-stack-only
+    depends_on:
+      gitea-setup:
+        condition: service_completed_successfully
+
+  # the client gets the token of the user owner, a second identity, and no
+  # other: a call that names it as access_token or token must be refused
+  test-client:
+    labels: *labels
+    build:
+      context: ..
+      dockerfile: test/Dockerfile
+    networks:
+      - mcp-gitea-test-client
+    volumes:
+      - type: volume
+        source: gitea-token
+        target: /run/owner
+        read_only: true
+        volume:
+          subpath: owner
+    environment:
+      MCP_GITEA_TOKEN_FILE_URL: http://mcp-gitea-token-file:4000
+      MCP_GITEA_NO_TOKEN_URL: http://mcp-gitea-no-token:4000
+      MCP_GITEA_AUTH_URL: http://mcp-gitea-auth:4000
+      MCP_AUTH_TOKEN: e2e-auth-token-for-the-test-stack-only
+    depends_on:
+      mcp-gitea-token-file:
+        condition: service_healthy
+      mcp-gitea-no-token:
+        condition: service_healthy
+      mcp-gitea-auth:
+        condition: service_healthy
+
+volumes:
+  gitea-data:
+  gitea-token:
+
+networks:
+  # MCP traffic between test-client and the servers only
+  mcp-gitea-test-client:
+    internal: true
+  # Gitea API traffic between the servers and Gitea only
+  mcp-gitea-upstream:
+    internal: true

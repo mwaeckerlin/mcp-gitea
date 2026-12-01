@@ -2,6 +2,8 @@ import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { loadGiteaOperations } from "./gitea-operations.js";
 import { getOperationFamily } from "./tools.js";
 import { REST_TOOL_FAMILY_NAMES, type RestToolFamilyName } from "./tool-families.js";
+import { effectiveListenAddress } from "./listen-address.js";
+import { loadToken } from "./token-file.js";
 
 const OPERATION_REGISTRY = new Map(loadGiteaOperations().map((operation) => [operation.operationId, operation]));
 const PAGE_SIZE_KEYS = new Set(["per_page", "perPage", "first", "last", "limit", "pageSize"]);
@@ -12,6 +14,7 @@ const DEFAULT_LIMIT = 50;
 
 export interface ServerConfig {
   giteaToken?: string;
+  mcpAuthToken?: string;
   giteaUrl: string;
   host: string;
   port: number;
@@ -59,25 +62,37 @@ function parseDisabledTools(disabledToolsValue: string | undefined): ReadonlySet
   );
 }
 
+// The address can carry credentials, and the error of a request built from it
+// would quote it to the agent; no message repeats any part of the value
+function checkGiteaUrl(giteaUrl: string): void {
+  let url: URL;
+  try {
+    url = new URL(giteaUrl);
+  } catch {
+    throw new Error("GITEA_URL must be an http or https address such as https://gitea.example.com, the value is not a valid URL");
+  }
+  if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) {
+    throw new Error("GITEA_URL must be an http or https address without credentials, query or fragment, such as https://gitea.example.com");
+  }
+}
+
 export function loadServerConfigFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
-  const giteaToken = env.GITEA_TOKEN?.trim();
+  const giteaToken = loadToken(env, "GITEA_TOKEN", "GITEA_TOKEN_FILE");
+  const mcpAuthToken = loadToken(env, "MCP_AUTH_TOKEN", "MCP_AUTH_TOKEN_FILE");
 
   const giteaUrl = env.GITEA_URL?.trim();
   if (!giteaUrl || giteaUrl.length === 0) {
     throw new Error("GITEA_URL is required");
   }
+  checkGiteaUrl(giteaUrl);
 
-  const host = env.MCP_GITEA_HOST?.trim() || "0.0.0.0";
-  const rawPort = env.MCP_GITEA_PORT?.trim() || "4000";
-  const port = Number.parseInt(rawPort, 10);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error("MCP_GITEA_PORT must be an integer between 1 and 65535");
-  }
+  const { host, port } = effectiveListenAddress(env);
 
   const disabledTools = parseDisabledTools(env.DISABLE_TOOLS);
 
   return {
     giteaToken: giteaToken && giteaToken.length > 0 ? giteaToken : undefined,
+    mcpAuthToken: mcpAuthToken && mcpAuthToken.length > 0 ? mcpAuthToken : undefined,
     giteaUrl,
     host,
     port,
@@ -113,6 +128,36 @@ export function validateOperationListArguments(argumentsValue: unknown): { famil
   };
 }
 
+// A path value is put into the path of the request, and the URL resolves the
+// segments `.` and `..`: owner `..` and repo `admin` turn
+// `/repos/{owner}/{repo}/hooks` into `/admin/hooks`, the system webhooks. An
+// empty value, or one with a `.` or `..` segment, also percent-encoded, is
+// refused; a slash between other segments stays, because file paths carry one
+function refuseUnsafePathValues(path: string, values: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(values)) {
+    if (!path.includes(`{${key}}`)) {
+      continue;
+    }
+    const decoded = String(value).replace(/%2e/gi, ".").replace(/%2f/gi, "/").replace(/%5c/gi, "\\");
+    if (decoded === "" || decoded.split(/[/\\]/).some((segment) => segment === "." || segment === "..")) {
+      throw new McpError(ErrorCode.InvalidParams, `parameters.${key} must not be empty and must not hold a «.» or «..» path segment`);
+    }
+  }
+}
+
+// `sudo` makes Gitea run the call as the named user when the token belongs to
+// an administrator, and `token` or `access_token` in the query authenticate
+// the call with another token than the server's; a path value of that name,
+// such as {token} of userDeleteAccessToken, stays
+const IDENTITY_PARAMETERS = new Set(["sudo", "token", "access_token"]);
+
+function refuseIdentityParameters(path: string, values: Record<string, unknown>): void {
+  const key = Object.keys(values).find((name) => IDENTITY_PARAMETERS.has(name.toLowerCase()) && !path.includes(`{${name}}`));
+  if (key !== undefined) {
+    throw new McpError(ErrorCode.InvalidParams, `parameters.${key} is not accepted: the server acts only as the user of its token`);
+  }
+}
+
 export function validateRestCallArguments(toolName: RestToolFamilyName, argumentsValue: unknown): { operationId: string; parameters: Record<string, unknown> } {
   const args = asObject(argumentsValue, "arguments");
   const operationId = args.operationId;
@@ -133,6 +178,8 @@ export function validateRestCallArguments(toolName: RestToolFamilyName, argument
 
   const rawParameters = args.parameters ?? {};
   const parameters = asObject(rawParameters, "parameters");
+  refuseUnsafePathValues(operation.path, parameters);
+  refuseIdentityParameters(operation.path, parameters);
 
   const clampedParameters = clampPagination(parameters) as Record<string, unknown>;
 

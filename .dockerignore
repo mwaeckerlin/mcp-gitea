@@ -1,0 +1,19 @@
+node_modules
+dist
+build
+.git
+.github
+*.log
+npm-debug.log*
+.DS_Store
+# credentials of the test environment never enter a build context
+.env*
+**/.env*
+# the tests stay out of the server image; test/Dockerfile.dockerignore lets
+# the test client take its script
+test/
+tests/
+# the documents and their diagrams stay out of the image
+doc/
+ARCHITECTURE.md
+*.svg
